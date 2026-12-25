@@ -9,6 +9,24 @@
   },
   "announcements": [
     {
+      "id": "mailbasin-2-5-1-code-extraction-and-freshness-window",
+      "type": "fix",
+      "title": "2.5.1 取码：邮箱地址里的数字不再被当成验证码，补同步也不再吃掉刚到的码",
+      "summary": "「一直没取到验证码」背后是两处缺陷：提取时先抓到收件地址里的数字，等同步的几分钟又把刚到、仍在有效期内的邮件挤出了 5 分钟窗口。",
+      "content": "一、提取验证码时，先把收件人地址里的数字当成了验证码。\n\n验证码邮件的开头常常是「邮箱验证码 matrix202440，您好： 您的验证码是： 696762」。旧的正则找「验证码」后最多 80 个非数字、再跟 6 位数字，先撞上的却是「验证码 matrix202440」里的 202440——那是邮箱地址的一段。真正的 696762 在下一句，程序没有机会看到它。库里两封真实的星驰API 验证码邮件（2026-12-26 02:22 与 02:49）都复现了：两封都返回 202440，而不是各自的 696762、570023。界面会显示「取到码了」，而号码是错的。\n\n现在要求上下文命中的 6 位数字前后都不能紧挨着 ASCII 字母或数字（那就是更长标识符的一段），跳过继续找下一个命中；纯文本的 \b 兜底照旧。\n\n二、5 分钟新鲜度窗口以「同步结束时」为参照。\n\n时间线：02:22:57 验证码邮件到达 → 02:23:06 点「取码」触发同步，这个 Gmail IMAP 邮箱自 10-30 后没同步过，一次补回 1735 封（UID 6521~8349），码邮件排在最后 → 02:28:20 才入库，比到达晚了 5 分 23 秒。findCode 用「现在的 now − 5 分钟」当截止点，此时已是 02:23:20，而邮件 received_at 是 02:22:57，差 23 秒被排除，于是显示「暂未收到验证码」——自己的等待时间把验证码挤出了窗口。\n\n现在 CodeQuery 增加 FreshAt：窗口的参照时刻在取码请求发起那一刻固定下来。请求前已到、仍在有效期内的邮件，不会因为这次请求顺带补同步耗时而作废。窗口仍是 5 分钟，已发过的码仍不重发。\n\n另说一句背景：普通 IMAP 类型的邮箱不在后台监听里（只有 iCloud、Microsoft、Google 在），只能点「取码/同步」时同步。这次积压补完之后，增量同步约 10 秒；要不要给这类邮箱加后台监听是另一个决定，本次没改。\n\n验证：新增 6 个回归测试；把边界检查改回旧写法时 4 个 OTP 测试失败并打印实际值 202440，把窗口改回 time.Now() 时窗口锚点测试失败；改回后 go build / go vet / go test 全过。",
+      "published_at": "2026-12-26T03:20:00+08:00",
+      "url": "https://github.com/WR-Class/MailBasin/archive/refs/heads/main.zip"
+    },
+    {
+      "id": "mailbasin-2-5-1-external-code-status-words-and-html",
+      "type": "fix",
+      "title": "2.5.1 外部取码：状态词与网页里的数字不再被当成验证码",
+      "summary": "外部取码接口返回 {\"code\":\"success\"} 会得到验证码 success；返回一个网页时，页面里的定时器常量 5000 也会变成验证码。",
+      "content": "外部取码的解析有两处会把「不是码的东西」当成码交出去，而界面显示「取到码了」：取不到是看得见的，取到假的看不见，使用者拿假码去注册会一直卡在验证失败。\n\n一、looksLikeVerificationCode 只看长度 4-10 且全为字母数字，于是 success、pending、done、failed、expired、2026 全部通过，变成 found=true 的「验证码」。现在要求至少含一个数字，并且不在状态词表里（真实验证码几乎总含数字，状态词几乎总是纯字母）。取舍写明：4-10 位纯数字与真实验证码在形状上无法区分，八位日期仍会被接受，这条靠的是第二条防线。\n\n二、JSON 解析失败就走纯文本兜底，从「第一个 4-8 位连续数字」里抓码，从不看响应的 Content-Type。取码地址配错、或上游把错误页吐回来时，网页里 <script>POLL_INTERVAL = 5000</script> 的 5000 会被当成验证码（实测 found=true code=\"5000\"）。现在先看 Content-Type，text/html 直接拒绝；Content-Type 不说实话时再按正文开头判 <!doctype / <html / <?xml / <head / <body。命中就报 external_code_html_response，提示改成返回 JSON 或纯文本的地址。\n\n真正的纯文本验证码不受影响。新增 4 个回归测试与 7 个端到端 HTTP 用例；分别把两处改回旧行为时测试各失败一次，后一次直接打印出 found=true code=\"5000\"。go build / go vet / go test 全过。",
+      "published_at": "2026-12-26T02:20:00+08:00",
+      "url": "https://github.com/WR-Class/MailBasin/archive/refs/heads/main.zip"
+    },
+    {
       "id": "mailbasin-2-5-1-backfill-quadratic-dedupe",
       "type": "fix",
       "title": "2.5.1 回填历史邮件不再卡住整个应用",
