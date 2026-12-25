@@ -213,6 +213,13 @@ type CodeQuery struct {
 	SkipMessageID string
 	IncludeServed bool
 	MarkAsServed  bool
+	// FreshAt 是 5 分钟新鲜度窗口的参照时刻。零值表示「就在这一刻」。
+	//
+	// 取码请求必须把它固定在请求发起的那一刻（见 Service.Code）：一次补同步可能
+	// 要花好几分钟，而邮件是按收到时间 received_at 算新旧的。如果拿同步结束后的
+	// 现在去减 5 分钟，一封在请求之前刚到、且仍在有效期内的验证码邮件，会被这段
+	// 等待时间自己推出窗口，用户等了几分钟只等到一句「暂未收到验证码」。
+	FreshAt time.Time
 }
 
 type RemoteCleanupOptions struct {
@@ -1888,7 +1895,10 @@ func (s *Service) Code(ctx context.Context, mailboxID string, after time.Time, k
 	if !ok {
 		return CodeResult{}, errors.New("邮箱不存在")
 	}
-	query := CodeQuery{After: after, Keyword: keyword, SkipMessageID: mailbox.LastCodeMessageID, MarkAsServed: true}
+	// 新鲜度窗口固定在请求发起的那一刻，而不是同步结束后的那一刻：一封在请求之前
+	// 刚到、还在有效期内的验证码邮件，不该因为这次请求顺带补同步了一批历史邮件、
+	// 花了几分钟才轮到它，就被自己的等待时间推出 5 分钟窗口。
+	query := CodeQuery{After: after, Keyword: keyword, SkipMessageID: mailbox.LastCodeMessageID, MarkAsServed: true, FreshAt: time.Now()}
 	if result, found, err := s.findCode(mailbox, query); found || err != nil {
 		return result, err
 	}
@@ -1954,7 +1964,11 @@ func (s *Service) findCode(mailbox domain.Mailbox, query CodeQuery) (CodeResult,
 		}
 	}
 	if !external {
-		after = codeAfter(after, time.Now())
+		freshAt := query.FreshAt
+		if freshAt.IsZero() {
+			freshAt = time.Now()
+		}
+		after = codeAfter(after, freshAt)
 	}
 	for _, message := range s.store.MessagesForMailbox(mailbox.ID) {
 		messageTime := message.ReceivedAt

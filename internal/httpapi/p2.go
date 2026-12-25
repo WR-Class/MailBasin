@@ -201,6 +201,9 @@ func (s *Server) handlePublicMailboxCode(w http.ResponseWriter, r *http.Request)
 		SkipMessageID: mailbox.LastCodeMessageID,
 		IncludeServed: cacheOnly || peekOnly,
 		MarkAsServed:  !cacheOnly && !peekOnly,
+		// 这个请求会等一次同步（后面那个 waitMS 的轮询循环），窗口必须以请求发起
+		// 的时刻为参照，否则等完之后 codeAfter 会用新的 now 把刚到的那封码邮件挤出去。
+		FreshAt: time.Now(),
 	}
 	if result, found, lookupErr := s.mailbox.CachedCodeWithQuery(mailbox.ID, query); lookupErr != nil {
 		writeServiceError(w, lookupErr)
